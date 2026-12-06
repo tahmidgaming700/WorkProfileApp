@@ -58,9 +58,11 @@ jobs:
           set -euo pipefail
           KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
 
-          # Configure VNC authentication without printing the password.
-          sudo "$KICKSTART" -configure -clientopts -setvncpassword -vncpassword "$VNC_PASSWORD"
+          # Enable legacy VNC authentication for third-party VNC clients.
+          # Keep this runner reachable only through the private Tailscale network.
+          sudo "$KICKSTART" -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASSWORD"
           sudo "$KICKSTART" -activate -configure -allowAccessFor -allUsers -privs -all
+          sudo "$KICKSTART" -restart -agent
 
           # Confirm that the Screen Sharing service opened its local port.
           for attempt in $(seq 1 30); do
