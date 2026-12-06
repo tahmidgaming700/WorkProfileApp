@@ -92,8 +92,8 @@ jobs:
           {
             echo "## macOS desktop is ready"
             echo
-            echo "- **VNC address:** `vnc://$TAILSCALE_IP:5900`"
-            echo "- **VNC password:** the value stored in your `VNC_PASSWORD` repository secret"
+            echo "- **VNC address:** vnc://$TAILSCALE_IP:5900"
+            echo "- **VNC password:** use the value stored in your VNC_PASSWORD repository secret"
             echo "- **Session length:** ${{ inputs.session_minutes }} minutes"
             echo
             echo "Connect a VNC viewer on a device signed in to the same Tailscale network. Do not share this run's details with people outside your tailnet."
