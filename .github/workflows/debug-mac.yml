@@ -1,4 +1,4 @@
-name: macOS Remote Desktop (VNC)
+name: macOS Browser Desktop (Glass)
 
 on:
   workflow_dispatch:
@@ -24,57 +24,20 @@ concurrency:
 
 jobs:
   desktop:
-    # macOS 14 was retired by GitHub on 2 November 2026.
-    # Use the supported Intel macOS 15 image for this remote-desktop experiment.
     runs-on: macos-15-intel
     timeout-minutes: 360
 
     steps:
-      - name: Validate required secrets
+      - name: Validate required secret
         shell: bash
         env:
-          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
           set -euo pipefail
-          if [[ -z "$VNC_PASSWORD" ]]; then
-            echo "::error::Add the VNC_PASSWORD repository secret."
-            exit 1
-          fi
-          if [[ "${#VNC_PASSWORD}" -ne 8 ]]; then
-            echo "::error::VNC_PASSWORD must be exactly 8 characters (Apple's legacy VNC password limit)."
-            exit 1
-          fi
           if [[ -z "$TAILSCALE_AUTH_KEY" ]]; then
             echo "::error::Add the TAILSCALE_AUTH_KEY repository secret."
             exit 1
           fi
-
-      - name: Enable macOS Screen Sharing
-        shell: bash
-        env:
-          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
-
-          # Enable legacy VNC authentication for third-party VNC clients.
-          # Keep this runner reachable only through the private Tailscale network.
-          sudo "$KICKSTART" -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASSWORD"
-          sudo "$KICKSTART" -activate -configure -allowAccessFor -allUsers -privs -all
-          sudo "$KICKSTART" -restart -agent
-
-          # Confirm that the Screen Sharing service opened its local port.
-          for attempt in $(seq 1 30); do
-            if nc -z 127.0.0.1 5900; then
-              echo "Screen Sharing is listening on TCP 5900."
-              exit 0
-            fi
-            sleep 2
-          done
-
-          echo "::error::Screen Sharing did not open TCP port 5900."
-          exit 1
 
       - name: Join private Tailscale network
         uses: tailscale/github-action@v3
@@ -82,25 +45,47 @@ jobs:
           authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
           hostname: workprofile-macos-${{ github.run_id }}
 
-      - name: Show private VNC connection details
+      - name: Install Glass browser desktop
         shell: bash
         run: |
           set -euo pipefail
-          TAILSCALE_IP="$(tailscale ip -4 | head -n 1)"
-          if [[ -z "$TAILSCALE_IP" ]]; then
-            echo "::error::Could not obtain the runner's Tailscale IPv4 address."
+
+          # Glass is a browser-native remote desktop; it does not use VNC.
+          # The official installer verifies the downloaded release checksum.
+          curl -fsSL https://glassdesk.dev/install.sh -o "$RUNNER_TEMP/install-glass.sh"
+          sh "$RUNNER_TEMP/install-glass.sh"
+
+          GLASS="$HOME/.glass/bin/glass"
+          if [[ ! -x "$GLASS" ]]; then
+            echo "::error::Glass installation did not produce the expected executable."
             exit 1
           fi
+
+          # Configure and start the host without an interactive terminal.
+          # This also checks whether macOS has granted the required screen/input permissions.
+          "$GLASS" setup --yes --json
+          "$GLASS" status --json >/dev/null
+
+      - name: Show private browser desktop address
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAILNET_DNS="$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
+          if [[ -z "$TAILNET_DNS" || "$TAILNET_DNS" != *.ts.net ]]; then
+            echo "::error::Could not obtain the runner's Tailscale MagicDNS name."
+            exit 1
+          fi
+
           {
-            echo "## macOS desktop is ready"
+            echo "## macOS browser desktop"
             echo
-            echo "- **VNC address:** vnc://$TAILSCALE_IP:5900"
-            echo "- **VNC password:** use the value stored in your VNC_PASSWORD repository secret"
+            echo "- **Open in Chrome:** https://$TAILNET_DNS"
+            echo "- **Desktop:** Glass (browser-native; no VNC client)"
             echo "- **Session length:** ${{ inputs.session_minutes }} minutes"
             echo
-            echo "Connect a VNC viewer on a device signed in to the same Tailscale network. Do not share this run's details with people outside your tailnet."
+            echo "The address is private to your Tailscale network. Your phone must be signed in to the same tailnet. Tailscale MagicDNS and HTTPS certificates must be enabled."
+            echo "If setup reports missing Screen Recording or Accessibility permission, the GitHub-hosted runner cannot complete unattended desktop setup; see the failed setup step."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Private Tailscale address: $TAILSCALE_IP"
 
       - name: Keep the desktop session alive
         shell: bash
@@ -109,5 +94,5 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SESSION_MINUTES" =~ ^[0-9]+$ ]]
-          echo "Desktop session will remain available for $SESSION_MINUTES minutes."
+          echo "Browser desktop session will remain available for $SESSION_MINUTES minutes."
           sleep "$((SESSION_MINUTES * 60))"
